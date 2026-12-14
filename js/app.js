@@ -3,6 +3,7 @@ import { FORMATIONS, autoLineup } from './formations.js';
 import { pitchSvg, toFrac, fromFrac, VIEW, L, W } from './pitch.js';
 import * as store from './store.js';
 import { COLORS, encodeState, decodeState } from './share.js';
+import * as remote from './remote.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -54,6 +55,7 @@ function commit(before) {
   if (past.length > 60) past.shift();
   $('#undoBtn').disabled = past.length === 0;
   store.saveBoard(state);
+  schedulePush();
 }
 
 function undo() {
@@ -875,24 +877,192 @@ function emptyPitch() {
   commit(before);
 }
 
-async function shareBoard() {
-  const url = `${location.origin}${location.pathname}#s=${encodeState(state)}`;
+// ---------------------------------------------------------------- sharing
+
+// A board we are attached to on the server, and the last state the server saw
+// from us. Comparing snapshots is what keeps a pull from overwriting edits that
+// have not gone up yet, and a push from fighting with a poll.
+let remoteId = null;
+let remoteRev = null;
+let syncedAt = null;
+let pushTimer = 0;
+let pollTimer = 0;
+
+const syncing = () => !!remoteId && remote.isLiveId(remoteId);
+// Never swap the board out from under a finger that is mid-drag or mid-draw.
+const handsOff = () => !!live || !!document.querySelector('.dragging');
+
+function showBoardTag() {
+  const tag = $('#liveTag');
+  if (!tag) return;
+  tag.hidden = !remoteId;
+  tag.textContent = remoteId ? (syncing() ? `live: ${remoteId}` : `board: ${remoteId}`) : '';
+  tag.classList.toggle('syncing', syncing());
+}
+
+/** Takes a board the server handed us without treating it as a local edit. */
+function adoptRemote(incoming) {
+  if (!incoming) return;
+  adopt(incoming);
+  syncedAt = snapshot();
+}
+
+function attach(id, rev, incoming) {
+  remoteId = id;
+  remoteRev = rev ?? null;
+  if (incoming) adoptRemote(incoming); else syncedAt = snapshot();
+  showBoardTag();
+  startPolling();
+}
+
+async function pushNow() {
+  if (!syncing()) return;
+  const at = snapshot();
+  if (at === syncedAt) return;
+  try {
+    let out = await remote.publish(JSON.parse(at), { id: remoteId, rev: remoteRev ?? undefined });
+    if (out.conflict) {
+      // Someone saved between our last pull and this push. There is no sane way
+      // to merge two pitches, so the most recent intent wins and we say so.
+      out = await remote.publish(JSON.parse(at), { id: remoteId });
+      toast('Someone else had edits - yours are the ones saved');
+    }
+    remoteRev = out.rev;
+    syncedAt = at;
+  } catch {
+    // Offline or the function is down: the next edit or poll tries again.
+  }
+}
+
+function schedulePush() {
+  if (!syncing()) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(pushNow, 1200);
+}
+
+async function pollNow() {
+  if (!syncing() || document.hidden || handsOff()) return;
+  if (snapshot() !== syncedAt) return; // our own edits are still on their way up
+  try {
+    const out = await remote.pull(remoteId, remoteRev ?? undefined);
+    if (out.unchanged || out.missing) return;
+    remoteRev = out.rev;
+    adoptRemote(out.state);
+  } catch {
+    // Same as above - a poll that fails is just a poll that happens later.
+  }
+}
+
+function startPolling() {
+  clearInterval(pollTimer);
+  if (!syncing()) return;
+  pollTimer = setInterval(pollNow, 4000);
+}
+
+/** Hands a link to the user by whatever means this device offers. */
+async function offerLink(url, note) {
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       await navigator.share({ title: 'FC Strategy Board', url });
       return;
     }
     await navigator.clipboard.writeText(url);
-    toast('Link copied - anyone who opens it sees this board');
+    toast(note);
   } catch {
     prompt('Copy this link:', url);
   }
 }
 
-// These four sit in the top bar on a wide screen and in the menu on a phone,
-// so they are wired by intent rather than by id.
+/**
+ * Copies a link to this board. With the API up that is a short /s/<code> link
+ * (or the live board we are already on); without it, the self-contained `#s=`
+ * link, which still carries the whole board and works offline.
+ */
+async function shareBoard() {
+  const selfContained = `${location.origin}${location.pathname}#s=${encodeState(state)}`;
+  if (!remote.remoteReady) {
+    return offerLink(selfContained, 'Link copied - the whole board travels in it');
+  }
+  try {
+    if (syncing()) {
+      await pushNow();
+      return offerLink(remote.boardUrl(remoteId), `Live board link copied - ${remoteId}`);
+    }
+    const out = await remote.publish(state, { id: remoteId ?? undefined });
+    if (!remoteId) {
+      remoteId = out.id;
+      remoteRev = out.rev;
+      syncedAt = snapshot();
+      showBoardTag();
+    } else {
+      remoteRev = out.rev;
+      syncedAt = snapshot();
+    }
+    await offerLink(remote.boardUrl(out.id ?? remoteId), 'Short link copied - it opens this board');
+  } catch {
+    await offerLink(selfContained, 'Server unreachable - copied a full-board link instead');
+  }
+}
+
+/**
+ * Starts or joins a named board. A name that already exists is joined, not
+ * overwritten, so two phones typing the same name land on the same pitch.
+ */
+async function liveBoard() {
+  if (!remote.remoteReady) {
+    return toast('Live boards need the online version of the app');
+  }
+  const raw = prompt(
+    'Name this live board - everyone who opens it sees the same pitch, as it changes:',
+    syncing() ? remoteId : 'sunday-xi',
+  );
+  if (raw === null) return;
+  try {
+    const existing = await remote.pullNamed(raw.trim());
+    if (existing.missing) {
+      const out = await remote.publish(state, { name: raw.trim() });
+      attach(out.id, out.rev);
+      history.replaceState(null, '', remote.boardPath(out.id));
+      await offerLink(remote.boardUrl(out.id), `Live board "${out.id}" started - share the link`);
+      return;
+    }
+    attach(existing.id, existing.rev, existing.state);
+    history.replaceState(null, '', remote.boardPath(existing.id));
+    toast(`Joined live board "${existing.id}"`);
+  } catch {
+    toast('Could not reach the server - still saved on this device');
+  }
+}
+
+/** Opens the board behind a /s/<id> link, if that is how we were loaded. */
+async function openFromPath() {
+  const id = remote.idFromLocation();
+  if (!id) return false;
+  history.replaceState(null, '', remote.boardPath(id));
+  if (!remote.remoteReady) {
+    toast('That link needs the online version of the app');
+    return false;
+  }
+  try {
+    const out = await remote.pull(id);
+    if (out.missing) {
+      toast('That board link has nothing behind it');
+      return false;
+    }
+    attach(id, out.rev, out.state);
+    toast(remote.isLiveId(id) ? `Live board "${id}" - edits are shared` : 'Opened a shared board');
+    return true;
+  } catch {
+    toast('Could not load that board - showing the one on this device');
+    return false;
+  }
+}
+
+// These sit in the top bar on a wide screen and in the menu on a phone, so they
+// are wired by intent rather than by id.
 const ACTIONS = {
   share: shareBoard,
+  live: liveBoard,
   clearDraws: clearDrawings,
   clearAway: clearOpponents,
   reset: emptyPitch,
@@ -1011,6 +1181,14 @@ function init() {
     history.replaceState(null, '', location.pathname + location.search);
     toast('Opened a shared board');
   }
+  // A /s/<id> link needs the network, so the device's own board goes up first
+  // and is replaced once the server answers.
+  if (!shared) openFromPath();
+  showBoardTag();
+  // A phone that was locked mid-session has missed every poll in between.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollNow();
+  });
   $('#undoBtn').disabled = true;
 
   let raf = 0;

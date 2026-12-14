@@ -1,9 +1,9 @@
 // Bumping this name retires every older cache on activate.
-const CACHE = 'fcstrat-v3';
+const CACHE = 'fcstrat-v4';
 const SHELL = [
   './', './index.html', './css/app.css', './icon.svg', './manifest.webmanifest',
   './js/app.js', './js/pitch.js', './js/players.js', './js/formations.js',
-  './js/store.js', './js/share.js',
+  './js/store.js', './js/share.js', './js/remote.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -41,6 +41,15 @@ async function freshest(request) {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  if (new URL(e.request.url).origin !== self.location.origin) return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  // Board data is never cached, and must never fall back to the app shell:
+  // a poll that answered with index.html would look like a corrupt board.
+  if (url.pathname.startsWith('/api/')) return;
+  // /s/<id> is a redirect to ?b=<id>. A service worker may not hand a
+  // redirected response back to a navigation, so short links have to go
+  // straight to the network - otherwise they break for everyone who already
+  // has the app installed, which is everyone it matters for.
+  if (url.pathname.startsWith('/s/')) return;
   e.respondWith(freshest(e.request));
 });

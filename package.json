@@ -1,0 +1,13 @@
+{
+  "name": "fc-strategy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive 8v8 field strategy board for a Sunday-league side",
+  "type": "module",
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -77,18 +77,45 @@ that need no separators. A full board with both teams, the ball and two arrows
 comes to about 190 characters, against roughly 1900 for the base64'd JSON it
 replaced. Links handed out in the old format still open.
 
-**What we don't have** is anything that needs a server to remember something:
-true sync (one board every phone sees update live), a `/korner-lahipost` style
-named link, or a short `fcb.ee/x7k2` one. All three need somewhere to store the
-mapping between a name and a board — a static page has nowhere to put it. The
-share link avoids the problem by carrying the board itself rather than pointing
-at one.
+**Short links and live boards** need a server to remember something, so there
+is now one: a single function, `api/board.js`, with one JSON blob per board.
 
-If we do want them, the cheapest version is a Cloudflare Worker or a Vercel
-function with a key-value store holding one JSON blob per code, which buys all
-three at once. That's a small amount of code, but it turns a file you can open
-from disk into a service someone has to keep running. `js/share.js` and
-`js/store.js` are the only files that would change.
+*Copy share link* publishes the board under a seven-character code and copies
+`…/s/k7m2p9q`. The board is stored, so the link stays short however complicated
+the pitch gets. It is still a snapshot — it shows the board as it was when you
+sent it.
+
+*Live board* asks for a name and publishes under it: `…/s/sunday-xi`. Everyone
+who opens that link sees the pitch change as you drag, and can drag too. Typing
+a name that already exists **joins** that board rather than overwriting it, so
+two phones can meet on the same name.
+
+Which of the two you get is readable straight from the link: a seven-character
+code is a snapshot, a name is live. Nothing else distinguishes them, and there
+is no extra state in the app to get out of step.
+
+Under the hood each board is a private blob, and its ETag is handed to the
+client as a `rev`. That one value does two jobs: a poll that sends the rev it
+last saw gets a bodiless `304` while nothing has changed, and a save that sends
+the rev it was based on is refused if someone else got there first. Blobs are
+private deliberately — public ones are served from the CDN and their cache
+cannot be set below a minute, which is useless for a board you are watching.
+
+Two people editing at once cannot be merged sensibly, so the rule is plain: a
+*pull* only replaces your board when you have no unsaved changes of your own,
+and a *push* that hits a conflict wins and tells you it did. Nobody loses a drag
+they were in the middle of.
+
+**None of this is required.** Every call is optional and every failure is
+survivable: with the function unreachable — no signal, or a copy of the app
+hosted somewhere without it — sharing falls back to the original
+self-contained `#s=…` link that carries the whole board in the URL, and the
+board itself keeps working offline exactly as before.
+
+**Anyone with a link can read and write that board.** There are no accounts. A
+seven-character code is unguessable enough for a team's tactics; a named board
+is guessable on purpose, because that is what makes the name shareable. Don't
+put anything in it you'd mind a stranger seeing.
 
 ## Updates and the offline cache
 
@@ -108,9 +135,24 @@ Unregister, or Empty Cache and Hard Reload.
 
 ## Hosting it
 
-Any static host works — it's plain files. GitHub Pages: push this branch and
-point Pages at it. On the phone, use *Add to Home Screen* so it opens
-full-screen and works without signal.
+Any static host works — it's plain files, and the app runs fine with nothing
+behind it. GitHub Pages: push this branch and point Pages at it. On the phone,
+use *Add to Home Screen* so it opens full-screen and works without signal.
+
+Short links and live boards need the function, which means Vercel:
+
+1. **Import the repo** at vercel.com → Add New → Project → `t6nut/fc-strategy`.
+   There is no build step; the defaults are right.
+2. **Add Blob storage**: project → Storage → Create → Blob. Connecting it sets
+   `BLOB_READ_WRITE_TOKEN` on the project, which is all `api/board.js` needs.
+3. **Redeploy** once the token exists.
+
+That's it — `/s/<id>` and `/api/board` come from `vercel.json` and `api/`.
+
+To keep using the GitHub Pages copy *and* get short links, put the deployment's
+URL in the `fcstrat-api` meta tag in `index.html`; empty means "same origin",
+which is what the Vercel copy wants. The function sends permissive CORS headers,
+so both copies can share one set of boards.
 
 Locally:
 
@@ -160,6 +202,9 @@ which sizes the picker offers, so putting them back is a one-line change.
 | `js/formations.js` | Shapes, and the best-fit line-up |
 | `js/store.js` | Auto-save and saved plays |
 | `js/share.js` | Packing a board into a link, and back out |
+| `js/remote.js` | Talking to the board API |
+| `api/board.js` | Stored boards: short codes, names, live sync |
+| `vercel.json` | The `/s/<id>` redirect and cache headers |
 | `sw.js` | Offline cache |
 
 Positions are stored normalised to the pitch (0–1 along its length and width),

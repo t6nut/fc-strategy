@@ -10,6 +10,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Where /api/board lives. Empty means "same origin", which is right
+     when the app is served by Vercel. A copy hosted elsewhere (GitHub
+     Pages) needs the deployment URL here to get short and live links. -->
+<meta name="fcstrat-api" content="">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -25,11 +29,13 @@
   <div class="seg" id="colors"></div>
   <div id="quick">
     <button data-act="share" class="pill primary">Copy share link</button>
+    <button data-act="live" class="pill">Live board</button>
     <button data-act="clearDraws" class="pill">Clear drawings</button>
     <button data-act="clearAway" class="pill">Clear opponents</button>
     <button data-act="reset" class="pill danger">Empty the pitch</button>
   </div>
   <span class="spacer"></span>
+  <span id="liveTag" hidden></span>
   <button id="undoBtn" class="icon" title="Undo" aria-label="Undo">↶</button>
   <button id="menuBtn" class="icon" title="Menu" aria-label="Menu">☰</button>
 </header>
@@ -117,6 +123,7 @@
 
   <div class="row wrap">
     <button data-act="share" class="pill primary">Copy share link</button>
+    <button data-act="live" class="pill">Live board</button>
     <button data-act="clearDraws" class="pill">Clear drawings</button>
     <button data-act="clearAway" class="pill">Clear opponents</button>
     <button data-act="reset" class="pill danger">Empty the pitch</button>
@@ -130,9 +137,10 @@
   <div id="plays" class="plays"></div>
 
   <p class="hint">
-    The board saves itself on this device automatically. To get a set-up onto
-    someone else&rsquo;s phone, use <em>Copy share link</em> &mdash; the whole board travels
-    inside the link, no account needed.
+    The board saves itself on this device automatically. <em>Copy share link</em>
+    hands someone a snapshot of the pitch as it looks now. <em>Live board</em> gives
+    the board a name &mdash; everyone who opens that link sees it change as you drag,
+    and can drag too. No accounts either way.
   </p>
 </section>
 

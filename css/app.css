@@ -114,6 +114,33 @@ select.pill { appearance: none; padding-right: 24px;
 #quick { display: flex; gap: 6px; }
 @media (max-width: 1059px) { #quick { display: none; } }
 
+/* Which stored board this tab is attached to. Dim for a snapshot, lit and
+   gently pulsing while a named board is syncing. */
+#liveTag {
+  flex: 0 0 auto;
+  max-width: 34vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 9px;
+  height: 26px;
+  line-height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+#liveTag.syncing {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: liveBeat 2.4s ease-in-out infinite;
+}
+@keyframes liveBeat { 50% { opacity: 0.68; } }
+@media (prefers-reduced-motion: reduce) { #liveTag.syncing { animation: none; } }
+@media (max-width: 620px) { #liveTag { display: none; } }
+
 #colors { padding: 3px; }
 /* The dock has to hold six controls on a 360px phone, so it runs tight. */
 #dock { gap: 5px; padding: 5px 6px; }
